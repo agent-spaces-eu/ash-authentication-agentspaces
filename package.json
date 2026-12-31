@@ -1,0 +1,11 @@
+{
+  "name": "ash_authentication_agentspaces",
+  "description": "The browser's side of ash_authentication_agentspaces: session refresh and LiveView reconnect behind an AgentSpaces web portal.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "module": "./priv/static/ash_authentication_agentspaces.js",
+  "main": "./priv/static/ash_authentication_agentspaces.js",
+  "exports": {
+    ".": "./priv/static/ash_authentication_agentspaces.js"
+  }
+}
