@@ -42,6 +42,11 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Dsl do
           doc:
             "The attribute the identity's name fills, or `false`. Defaults to `:name` when the resource has it."
         ],
+        via_attribute: [
+          type: {:or, [:atom, {:literal, false}]},
+          doc:
+            "The attribute an approved sign-up's `via` fills (how the person came: `agentspaces`, `password`, `invite`, ...), or `false`. Defaults to `:via` when the resource has it."
+        ],
         locale_attribute: [
           type: {:or, [:atom, {:literal, false}]},
           doc:
@@ -75,6 +80,13 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Dsl do
         update_action_name: [
           type: :atom,
           doc: "The update action for a changed or linked user. Defaults to `update_from_<name>`."
+        ],
+        approve_with: [
+          type:
+            {:spark_function_behaviour, Ash.Resource.Actions.Implementation,
+             {Ash.Resource.Action.ImplementationFunction, 2}},
+          doc:
+            "The app's own sign-up rule, as an action's `run`: `fn input, context -> {:ok, Approval.approved()} end` or a module. The strategy makes the `approve_signup` action and its arguments around it (`input.arguments`: `sub`, `email`, `via`, `locale`, `data`, `invite`, `signup_link`)."
         ],
         approve_action_name: [
           type: :atom,

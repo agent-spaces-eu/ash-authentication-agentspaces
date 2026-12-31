@@ -69,10 +69,23 @@ defmodule AshAuthentication.Strategy.AgentSpaces do
   (`AshAuthentication.AgentSpaces.SignupPlug`): a generic action returning an
   `AshAuthentication.AgentSpaces.Approval`. The default approves members signing in with
   AgentSpaces and anyone with an invite or a sign-up link of the app, and refuses the
-  rest; a resource that defines the action itself decides with its own rule. An approved
-  sign-up's user is recorded at once (unless `register false`), keyed on its `sub`, with
-  its email and locale and, for `signup_data_attributes [:role]`, `role` from the invite's
-  or sign-up link's `data`.
+  rest. An app's own rule is `approve_with`, the action's `run`; the strategy makes the
+  action and its arguments around it:
+
+  ```elixir
+  agentspaces do
+    approve_with fn input, _context ->
+      if input.arguments[:via] == "agentspaces",
+        do: {:ok, AshAuthentication.AgentSpaces.Approval.approved()},
+        else: {:ok, AshAuthentication.AgentSpaces.Approval.refused("Members only.")}
+    end
+  end
+  ```
+
+  (A resource that defines the action itself keeps it.) An approved sign-up's user is
+  recorded at once (unless `register false`), keyed on its `sub`, with its email, locale
+  and `via` (the `via` attribute, when the resource has one) and, for
+  `signup_data_attributes [:role]`, `role` from the invite's or sign-up link's `data`.
 
   Actions are called with the context `ash_authentication?: true`, so a policy can let them
   through:
@@ -93,6 +106,7 @@ defmodule AshAuthentication.Strategy.AgentSpaces do
             email_attribute: nil,
             name_attribute: nil,
             locale_attribute: nil,
+            via_attribute: nil,
             identity: nil,
             link_by_email?: false,
             register: :approved,
@@ -100,6 +114,7 @@ defmodule AshAuthentication.Strategy.AgentSpaces do
             register_action_name: nil,
             update_action_name: nil,
             approve_action_name: nil,
+            approve_with: nil,
             signup_data_attributes: [],
             strategy_module: __MODULE__,
             __spark_metadata__: nil
@@ -114,6 +129,7 @@ defmodule AshAuthentication.Strategy.AgentSpaces do
           email_attribute: atom | false,
           name_attribute: atom | false,
           locale_attribute: atom | false,
+          via_attribute: atom | false,
           identity: atom,
           link_by_email?: boolean,
           register: :always | :approved | false,
@@ -121,6 +137,7 @@ defmodule AshAuthentication.Strategy.AgentSpaces do
           register_action_name: atom,
           update_action_name: atom,
           approve_action_name: atom,
+          approve_with: {module, keyword} | nil,
           signup_data_attributes: [atom],
           strategy_module: module,
           __spark_metadata__: Spark.Dsl.Entity.spark_meta()

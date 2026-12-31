@@ -27,7 +27,7 @@ for sql <- [
       """,
       """
       CREATE TABLE approved_users (
-        id uuid PRIMARY KEY, portal_sub text NOT NULL UNIQUE, email text, name text, role text
+        id uuid PRIMARY KEY, portal_sub text NOT NULL UNIQUE, email text, name text, role text, via text
       )
       """,
       """

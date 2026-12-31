@@ -10,7 +10,12 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Transformer do
   import AshAuthentication.Utils, only: [maybe_build_action: 3]
   import AshAuthentication.Validations, only: [find_attribute: 2, persisted_option: 2]
 
-  @fills [email_attribute: :email, name_attribute: :name, locale_attribute: :locale]
+  @fills [
+    email_attribute: :email,
+    name_attribute: :name,
+    locale_attribute: :locale,
+    via_attribute: :via
+  ]
 
   @doc false
   @spec transform(AgentSpaces.t(), map) :: {:ok, map} | {:error, Exception.t()}
@@ -21,6 +26,7 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Transformer do
          {:ok, strategy} <- resolve_fills(strategy, dsl_state),
          {:ok, strategy} <- resolve_identity(strategy, dsl_state, resource),
          :ok <- validate_link_by_email(strategy, resource),
+         :ok <- validate_approve_with(strategy, dsl_state, resource),
          :ok <- validate_signup_data(strategy, dsl_state) do
       strategy = %{
         strategy
@@ -124,6 +130,25 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Transformer do
 
   defp validate_link_by_email(_strategy, _resource), do: :ok
 
+  # approve_with makes the approval action: a resource that defines it as well has two rules.
+  defp validate_approve_with(%{approve_with: nil}, _dsl_state, _resource), do: :ok
+
+  defp validate_approve_with(strategy, dsl_state, resource) do
+    name = strategy.approve_action_name || :approve_signup
+
+    if Resource.Info.action(dsl_state, name) do
+      {:error,
+       DslError.exception(
+         module: resource,
+         path: [:authentication, :strategies, strategy.name, :approve_with],
+         message:
+           "`approve_with` makes the `#{inspect(name)}` action, which the resource defines as well: keep one of the two"
+       )}
+    else
+      :ok
+    end
+  end
+
   defp validate_signup_data(strategy, dsl_state) do
     Enum.reduce_while(strategy.signup_data_attributes, :ok, fn name, :ok ->
       case find_attribute(dsl_state, name) do
@@ -174,10 +199,14 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Transformer do
       name: strategy.approve_action_name,
       returns: :struct,
       constraints: [instance_of: Approval],
-      run: {AgentSpaces.ApproveSignup, strategy: strategy.name},
+      run: strategy.approve_with || {AgentSpaces.ApproveSignup, strategy: strategy.name},
       arguments: approve_arguments(),
       description:
-        "Answer a web portal's sign-up approval call: approve members signing in with AgentSpaces, and invites and sign-up links of the app."
+        if(strategy.approve_with,
+          do: "Answer a web portal's sign-up approval call with the app's rule (`approve_with`).",
+          else:
+            "Answer a web portal's sign-up approval call: approve members signing in with AgentSpaces, and invites and sign-up links of the app."
+        )
     )
   end
 

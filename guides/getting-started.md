@@ -54,7 +54,7 @@ what to add by hand.
 `register :always` makes a user on the first request of anyone the portal lets in: the
 portal decides who may sign in and sign up (`space portals sign-in`). For an app that
 decides itself, set `register :approved`, have the portal ask the app (`space-env
-web-portal attach --approve machine`), and write the resource's `approve_signup` action
+web-portal attach --approve machine`), and give the strategy its rule with `approve_with`
 (`AshAuthentication.AgentSpaces.Approval`). `register false` takes existing users only.
 
 ## In development

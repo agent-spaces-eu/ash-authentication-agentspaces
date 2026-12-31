@@ -68,9 +68,11 @@ write only for a new user or a changed email, name or locale. Its options:
 |---|---|---|
 | `sub_attribute` | `:portal_sub` | the attribute for the portal's `sub`, with an identity on it alone |
 | `email_attribute`, `name_attribute`, `locale_attribute` | `:email`, `:name`, `:locale` when the resource has them | what the identity fills in; `false` for none |
+| `via_attribute` | `:via` when the resource has it | what an approved sign-up's `via` fills (`agentspaces`, `password`, `invite`, ...); `false` for none |
 | `register` | `:approved` | `:always`: anyone gets a user; `:approved`: only people the sign-up approval call approved; `false`: only existing users |
 | `link_by_email?` | `false` | a new `sub` takes the user of its email when that user has no `sub` yet; never relinks |
 | `signup_data_attributes` | `[]` | attributes an approved sign-up fills from its invite's or sign-up link's `data` |
+| `approve_with` | | the app's own sign-up rule, as an action's `run` (below) |
 | `approve_action_name` | `:approve_signup` | the action that answers the sign-up approval call |
 
 ## The router
@@ -129,9 +131,23 @@ session and retries once.
 When the portal asks the app to approve a sign-up (an invite, a sign-up link, or a portal
 whose sign-ups the machine approves), the user resource's `approve_signup` action decides.
 The strategy's default approves members of the organization signing in with AgentSpaces
-and anyone with an invite or a sign-up link of the app; define the action yourself for
-another rule (`AshAuthentication.AgentSpaces.Approval`). An approved sign-up's user is
-recorded at once, with its email: the only time the app learns it otherwise.
+and anyone with an invite or a sign-up link of the app. Another rule is `approve_with`:
+the strategy makes the action and its arguments (`sub`, `email`, `via`, `locale`, `data`,
+`invite`, `signup_link`) around it.
+
+```elixir
+agentspaces do
+  approve_with fn %{arguments: args}, _context ->
+    if args[:email] in MyApp.admin_emails(),
+      do: {:ok, AshAuthentication.AgentSpaces.Approval.approved()},
+      else: {:ok, AshAuthentication.AgentSpaces.Approval.refused("This app is for its admins.")}
+  end
+end
+```
+
+A module implementing `Ash.Resource.Actions.Implementation` works too, and so does an
+`approve_signup` action of the resource's own (not both). An approved sign-up's user is
+recorded at once, with its email and `via`: the only time the app learns them otherwise.
 
 ```elixir
 # the router, outside the signed-in pipelines

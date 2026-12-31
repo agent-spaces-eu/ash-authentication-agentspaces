@@ -120,6 +120,68 @@ defmodule AshAuthentication.Strategy.AgentSpacesDslTest do
     refute Ash.Resource.Info.action(resource, :approve_signup)
   end
 
+  test "approve_with and an approve_signup action of the resource's own are two rules" do
+    assert_raise Spark.Error.DslError,
+                 ~r/`approve_with` makes the `:approve_signup` action/,
+                 fn ->
+                   name = "AshAuthentication.AgentSpaces.Dsl#{System.unique_integer([:positive])}"
+
+                   Code.compile_string("""
+                   defmodule #{name} do
+                     use Ash.Resource,
+                       domain: AshAuthentication.AgentSpaces.OpenDomain,
+                       validate_domain_inclusion?: false,
+                       data_layer: AshPostgres.DataLayer,
+                       extensions: [AshAuthentication, AshAuthentication.Strategy.AgentSpaces]
+
+                     postgres do
+                       table "users"
+                       repo AshAuthentication.AgentSpaces.TestRepo
+                     end
+
+                     authentication do
+                       strategies do
+                         agentspaces do
+                           approve_with fn _input, _context -> {:ok, AshAuthentication.AgentSpaces.Approval.approved()} end
+                         end
+                       end
+                     end
+
+                     actions do
+                       action :approve_signup, :struct do
+                         run fn _input, _context -> {:ok, nil} end
+                       end
+                     end
+
+                     attributes do
+                       uuid_primary_key :id
+                       attribute :portal_sub, :string, public?: true
+                     end
+
+                     identities do
+                       identity :unique_portal_sub, [:portal_sub]
+                     end
+                   end
+                   """)
+                 end
+  end
+
+  test "via_attribute defaults to :via when the resource has it, and the register action accepts it" do
+    resource =
+      compile(
+        "agentspaces()",
+        "attribute :portal_sub, :string, public?: true\n attribute :via, :string, public?: true"
+      )
+
+    assert {:ok, %{via_attribute: :via}} = AshAuthentication.Info.strategy(resource, :agentspaces)
+    assert :via in Ash.Resource.Info.action(resource, :register_with_agentspaces).accept
+
+    resource = compile("agentspaces()", "attribute :portal_sub, :string, public?: true")
+
+    assert {:ok, %{via_attribute: false}} =
+             AshAuthentication.Info.strategy(resource, :agentspaces)
+  end
+
   test "signup_data_attributes must exist, and the register action accepts them" do
     assert_raise Spark.Error.DslError, ~r/does not define an attribute named `:role`/, fn ->
       compile(

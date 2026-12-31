@@ -64,6 +64,48 @@ defmodule AshAuthentication.AgentSpaces.SignupPlugTest do
     end
   end
 
+  defmodule Rule do
+    @moduledoc false
+    # The app's own rule as approve_with: the strategy makes the action; via is recorded.
+    use Ash.Resource,
+      domain: AshAuthentication.AgentSpaces.OpenDomain,
+      validate_domain_inclusion?: false,
+      data_layer: AshPostgres.DataLayer,
+      extensions: [AshAuthentication, AshAuthentication.Strategy.AgentSpaces]
+
+    authentication do
+      strategies do
+        agentspaces do
+          approve_with(fn input, _context ->
+            if input.arguments[:email] == "ada@example.com",
+              do: {:ok, Approval.approved()},
+              else: {:ok, Approval.refused("Not on the list.")}
+          end)
+        end
+      end
+    end
+
+    postgres do
+      table "approved_users"
+      repo AshAuthentication.AgentSpaces.TestRepo
+    end
+
+    actions do
+      defaults [:read]
+    end
+
+    attributes do
+      uuid_primary_key :id
+      attribute :portal_sub, :string, allow_nil?: false, public?: true
+      attribute :email, :string, public?: true
+      attribute :via, :string, public?: true
+    end
+
+    identities do
+      identity :unique_portal_sub, [:portal_sub]
+    end
+  end
+
   defmodule NoRegister do
     @moduledoc false
     # Only users that exist: an approval records nothing.
@@ -196,6 +238,33 @@ defmodule AshAuthentication.AgentSpaces.SignupPlugTest do
       end)
 
     assert log =~ "must return an AshAuthentication.AgentSpaces.Approval"
+  end
+
+  test "approve_with is the app's rule: the strategy makes the action, and via is recorded" do
+    assert %Ash.Resource.Actions.Action{arguments: arguments} =
+             Ash.Resource.Info.action(Rule, :approve_signup)
+
+    assert Enum.map(arguments, & &1.name) ==
+             [:sub, :email, :via, :locale, :data, :invite, :signup_link]
+
+    assert {:ok, %Approval{status: :approved}} =
+             AgentSpaces.approve_signup(Rule, %{
+               sub: "s1",
+               email: "ada@example.com",
+               via: "password"
+             })
+
+    assert [%{portal_sub: "s1", email: "ada@example.com", via: "password"}] =
+             Ash.read!(Rule, authorize?: false)
+
+    assert {:ok, %Approval{status: :refused, reason: "Not on the list."}} =
+             AgentSpaces.approve_signup(Rule, %{
+               sub: "s2",
+               email: "bob@example.com",
+               via: "agentspaces"
+             })
+
+    assert [_] = Ash.read!(Rule, authorize?: false)
   end
 
   test "register false approves without recording" do

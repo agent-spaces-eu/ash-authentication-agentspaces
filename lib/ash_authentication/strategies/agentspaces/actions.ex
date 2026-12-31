@@ -103,6 +103,11 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Actions do
           into: %{},
           do: {attribute, Map.fetch!(data, to_string(attribute))}
 
+    extra =
+      if strategy.via_attribute && is_binary(params["via"]),
+        do: Map.put_new(extra, strategy.via_attribute, params["via"]),
+        else: extra
+
     ash_options = Keyword.take(options, [:domain, :tenant, :context, :actor, :authorize?])
 
     case AgentSpaces.SignIn.record(strategy, identity, extra, ash_options) do

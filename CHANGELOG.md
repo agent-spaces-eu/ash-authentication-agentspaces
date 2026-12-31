@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- `approve_with`: an app's own sign-up rule is the strategy's option, the action's `run`;
+  the strategy makes the `approve_signup` action and its arguments around it.
+- `via_attribute` (`:via` when the resource has it): an approved sign-up records how the
+  person came (`agentspaces`, `password`, `invite`, ...).
+
 ## 0.1.0
 
 - The `agentspaces` strategy (`AshAuthentication.Strategy.AgentSpaces`): users keyed on the
