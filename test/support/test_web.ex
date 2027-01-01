@@ -3,11 +3,16 @@ defmodule AshAuthentication.AgentSpaces.TestWeb.Whoami do
   use Phoenix.LiveView
 
   @impl true
-  def mount(_params, _session, socket), do: {:ok, socket}
+  def mount(_params, _session, socket), do: {:ok, Phoenix.Component.assign(socket, :work, 0)}
+
+  @impl true
+  def handle_event("work", _params, socket),
+    do: {:noreply, Phoenix.Component.update(socket, :work, &(&1 + 1))}
 
   @impl true
   def render(assigns) do
     ~H"""
+    <p id="work">{@work}</p>
     <p id="user">{if @current_user, do: @current_user.portal_sub, else: "anonymous"}</p>
     <p id="kind">{if @agentspaces_identity, do: @agentspaces_identity.kind}</p>
     """
@@ -54,6 +59,11 @@ defmodule AshAuthentication.AgentSpaces.TestWeb.Router do
     plug(AshAuthentication.AgentSpaces.Plug, resource: TestUser)
   end
 
+  pipeline :open_browser do
+    plug(:fetch_session)
+    plug(AshAuthentication.AgentSpaces.Plug, resource: TestUser, allow_anonymous?: true)
+  end
+
   pipeline :bare do
     plug(:fetch_session)
   end
@@ -63,6 +73,20 @@ defmodule AshAuthentication.AgentSpaces.TestWeb.Router do
 
     live_session :signed_in, on_mount: [{LiveSession, resource: TestUser}] do
       live("/", TestWeb.Whoami)
+    end
+  end
+
+  # The pipeline takes more than the live session: anonymous visitors, every kind.
+  scope "/open" do
+    pipe_through :open_browser
+
+    live_session :open_signed_in, on_mount: [{LiveSession, resource: TestUser}] do
+      live("/", TestWeb.Whoami)
+    end
+
+    live_session :open_anonymous,
+      on_mount: [{LiveSession, resource: TestUser, allow_anonymous?: true}] do
+      live("/anonymous", TestWeb.Whoami)
     end
   end
 
@@ -90,6 +114,10 @@ defmodule AshAuthentication.AgentSpaces.TestWeb.Router do
     live_session :unreachable,
       on_mount: [{LiveSession, resource: UnreachableUser, assign: :current_user}] do
       live("/unreachable", TestWeb.Whoami)
+    end
+
+    live_session :long_grace, on_mount: [{LiveSession, resource: TestUser, grace: 60_000}] do
+      live("/long-grace", TestWeb.Whoami)
     end
 
     live_session :short, on_mount: [{LiveSession, resource: TestUser, grace: 50}] do

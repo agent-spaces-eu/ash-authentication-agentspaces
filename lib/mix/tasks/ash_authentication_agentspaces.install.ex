@@ -77,7 +77,6 @@ if Code.ensure_loaded?(Igniter) do
       |> user_resource(accounts, user, exists?)
       |> Ash.Igniter.codegen("add_agentspaces_auth")
       |> phoenix(user)
-      |> runtime_loopback()
       |> dev_identity()
       |> conn_case()
     end
@@ -159,8 +158,15 @@ if Code.ensure_loaded?(Igniter) do
       )
       |> Igniter.compose_task(
         "ash.gen.resource",
-        [inspect(user), "--uuid-primary-key", "id", "--default-actions", "read"] ++
-          resource_args
+        [
+          inspect(user),
+          "--domain",
+          inspect(accounts),
+          "--uuid-primary-key",
+          "id",
+          "--default-actions",
+          "read"
+        ] ++ resource_args
       )
     end
 
@@ -213,6 +219,7 @@ if Code.ensure_loaded?(Igniter) do
           |> live_views(web, user)
           |> app_js()
           |> loopback_check(endpoint)
+          |> runtime_loopback(endpoint)
       end
     end
 
@@ -246,26 +253,21 @@ if Code.ensure_loaded?(Igniter) do
           {:ok, zipper}
         else
           # The sign-up approval call, outside the signed-in pipelines: the plug takes the
-          # auth service's `service` identity only.
-          Igniter.Libs.Phoenix.move_to_router_use(igniter, zipper)
-          |> case do
-            {:ok, zipper} ->
-              {:ok,
-               Igniter.Code.Common.add_code(
-                 zipper,
-                 """
-                 # The portal asks the app to approve sign-ups here (AshAuthentication.AgentSpaces.SignupPlug).
-                 forward AshAuthentication.AgentSpaces.SignupPlug.path(),
-                         AshAuthentication.AgentSpaces.SignupPlug,
-                         resource: #{inspect(user)}
-                 """,
-                 placement: :after
-               )}
+          # auth service's `service` identity only. select_router found the router by this
+          # same `use`.
+          {:ok, zipper} = Igniter.Libs.Phoenix.move_to_router_use(igniter, zipper)
 
-            :error ->
-              {:warning,
-               "AshAuthentication.AgentSpaces: add the sign-up approval route to #{inspect(router)} by hand (AshAuthentication.AgentSpaces.SignupPlug)."}
-          end
+          {:ok,
+           Igniter.Code.Common.add_code(
+             zipper,
+             """
+             # The portal asks the app to approve sign-ups here (AshAuthentication.AgentSpaces.SignupPlug).
+             forward AshAuthentication.AgentSpaces.SignupPlug.path(),
+                     AshAuthentication.AgentSpaces.SignupPlug,
+                     resource: #{inspect(user)}
+             """,
+             placement: :after
+           )}
         end
       end)
     end
@@ -294,7 +296,7 @@ if Code.ensure_loaded?(Igniter) do
                &Igniter.Code.Function.argument_equals?(&1, 1, Phoenix.LiveView.Socket)
              ),
            {:ok, connect_info} <- connect_info(socket) do
-        if Enum.any?(connect_info.node |> list_items(), &(&1 == :x_headers)) do
+        if Enum.any?(connect_info.node, &(unwrap(&1) == :x_headers)) do
           {:ok, zipper}
         else
           {:ok,
@@ -317,16 +319,10 @@ if Code.ensure_loaded?(Igniter) do
       with {:ok, opts} <- Igniter.Code.Function.move_to_nth_argument(socket, 2),
            {:ok, websocket} <- Igniter.Code.Keyword.get_key(opts, :websocket),
            {:ok, connect_info} <- Igniter.Code.Keyword.get_key(websocket, :connect_info),
-           true <- is_list(list_items(connect_info.node)) || :error do
+           true <- is_list(connect_info.node) || :error do
         {:ok, connect_info}
       end
     end
-
-    defp list_items({:__block__, _, [items]}) when is_list(items),
-      do: Enum.map(items, &unwrap/1)
-
-    defp list_items(items) when is_list(items), do: Enum.map(items, &unwrap/1)
-    defp list_items(_), do: nil
 
     defp unwrap({:__block__, _, [value]}), do: value
     defp unwrap(value), do: value
@@ -336,14 +332,7 @@ if Code.ensure_loaded?(Igniter) do
       if contains?(zipper, AshAuthentication.AgentSpaces.DevEdge) do
         {:ok, zipper}
       else
-        with {:ok, block} <-
-               Igniter.Code.Function.move_to_function_call_in_current_scope(
-                 zipper,
-                 :if,
-                 2,
-                 &Igniter.Code.Function.argument_equals?(&1, 0, {:code_reloading?, [], nil})
-               )
-               |> code_reloading(zipper),
+        with {:ok, block} <- code_reloading(zipper),
              {:ok, body} <- Igniter.Code.Common.move_to_do_block(block) do
           {:ok,
            Igniter.Code.Common.add_code(
@@ -362,10 +351,8 @@ if Code.ensure_loaded?(Igniter) do
       end
     end
 
-    # `if code_reloading? do`: argument_equals? compares the variable's AST loosely.
-    defp code_reloading({:ok, _} = found, _zipper), do: found
-
-    defp code_reloading(:error, zipper) do
+    # `if code_reloading? do`.
+    defp code_reloading(zipper) do
       Igniter.Code.Common.move_to(zipper, fn z ->
         match?({:if, _, [{:code_reloading?, _, _} | _]}, z.node)
       end)
@@ -401,7 +388,7 @@ if Code.ensure_loaded?(Igniter) do
       edit(
         igniter,
         "assets/js/app.js",
-        "ash_authentication_agentspaces",
+        "reconnectOnExpiry(liveSocket)",
         fn content ->
           with [_, _ | _] = parts <- String.split(content, "liveSocket.connect()\n", parts: 2),
                {:ok, content} <- add_import(Enum.join(parts, "liveSocket.connect()\n")) do
@@ -430,25 +417,38 @@ if Code.ensure_loaded?(Igniter) do
       )
     end
 
-    # After the last import line.
+    # After the last import declaration, also one over several lines; an import whose end
+    # can't be found leaves the file to the notice.
     defp add_import(content) do
       lines = String.split(content, "\n")
 
-      case lines |> Enum.with_index() |> Enum.filter(fn {l, _} -> l =~ ~r/^import / end) do
-        [] ->
-          :error
-
-        imports ->
-          {_, last} = List.last(imports)
-
-          {:ok,
-           lines
-           |> List.insert_at(
-             last + 1,
-             ~s|import {reconnectOnExpiry} from "ash_authentication_agentspaces"|
-           )
-           |> Enum.join("\n")}
+      with [_ | _] = starts <- import_starts(lines),
+           {:ok, last} <- import_end(lines, List.last(starts)) do
+        {:ok,
+         lines
+         |> List.insert_at(
+           last + 1,
+           ~s|import {reconnectOnExpiry} from "ash_authentication_agentspaces"|
+         )
+         |> Enum.join("\n")}
+      else
+        _ -> :error
       end
+    end
+
+    defp import_starts(lines) do
+      for {line, index} <- Enum.with_index(lines), line =~ ~r/^import[\s{*"']/, do: index
+    end
+
+    # The line that ends the declaration starting at `start`: its module specifier.
+    defp import_end(lines, start) do
+      lines
+      |> Enum.with_index()
+      |> Enum.drop(start)
+      |> Enum.find_value(:error, fn {line, index} ->
+        if line =~ ~r/(^import\s*|\bfrom\s*)(["'])[^"']*\2\s*;?\s*(\/\/.*)?$/,
+          do: {:ok, index}
+      end)
     end
 
     defp loopback_check(igniter, nil), do: igniter
@@ -463,30 +463,78 @@ if Code.ensure_loaded?(Igniter) do
 
     # --- config and tests ----------------------------------------------------------------
 
-    # The edge reaches the app on loopback; nothing else may (the header is trusted).
-    defp runtime_loopback(igniter) do
-      edit(
-        igniter,
-        "config/runtime.exs",
-        "{127, 0, 0, 1}",
-        fn content ->
-          if content =~ "ip: {0, 0, 0, 0, 0, 0, 0, 0}" do
-            {:ok,
-             String.replace(
-               content,
-               "ip: {0, 0, 0, 0, 0, 0, 0, 0}",
-               "# Only the portal's edge may reach the app: it trusts the identity header.\n      ip: {127, 0, 0, 1}"
-             )}
-          else
-            :error
-          end
-        end,
-        """
-        AshAuthentication.AgentSpaces: make the endpoint listen on 127.0.0.1 only in
-        production (http: [ip: {127, 0, 0, 1}]): the identity header can be trusted only
-        because the portal's edge is the only way in.
-        """
-      )
+    # The edge reaches the app on loopback; nothing else may (the header is trusted). The
+    # endpoint's own `http: [ip: ...]` in runtime.exs: the IPv6 wildcard `mix phx.new`
+    # writes becomes loopback; anything else but loopback (or none) is left to the notice.
+    @runtime "config/runtime.exs"
+    @wildcard "{0, 0, 0, 0, 0, 0, 0, 0}"
+    @loopback "{127, 0, 0, 1}"
+
+    defp runtime_loopback(igniter, nil), do: igniter
+
+    defp runtime_loopback(igniter, endpoint) do
+      {igniter, ips} =
+        if Igniter.exists?(igniter, @runtime) do
+          igniter = Igniter.include_existing_file(igniter, @runtime)
+
+          ips =
+            igniter.rewrite
+            |> Rewrite.source!(@runtime)
+            |> Rewrite.Source.get(:quoted)
+            |> Sourceror.Zipper.zip()
+            |> endpoint_ips(endpoint)
+            |> Enum.map(&Sourceror.to_string(Sourceror.Zipper.node(&1)))
+
+          {igniter, ips}
+        else
+          {igniter, []}
+        end
+
+      cond do
+        ips != [] and Enum.all?(ips, &(&1 == @loopback)) ->
+          igniter
+
+        ips != [] and Enum.all?(ips, &(&1 in [@loopback, @wildcard])) ->
+          Igniter.update_elixir_file(igniter, @runtime, &{:ok, to_loopback(&1, endpoint)})
+
+        true ->
+          Igniter.add_notice(igniter, """
+          AshAuthentication.AgentSpaces: make the endpoint listen on 127.0.0.1 only in
+          production (http: [ip: {127, 0, 0, 1}]): the identity header can be trusted only
+          because the portal's edge is the only way in.
+          """)
+      end
+    end
+
+    # The `ip` of every `config :app, Endpoint, http: [ip: ...]`.
+    defp endpoint_ips(zipper, endpoint) do
+      zipper
+      |> Igniter.Code.Common.find_all(&Igniter.Code.Function.function_call?(&1, :config, 3))
+      |> Enum.filter(&Igniter.Code.Function.argument_equals?(&1, 1, endpoint))
+      |> Enum.flat_map(fn config ->
+        with {:ok, options} <- Igniter.Code.Function.move_to_nth_argument(config, 2),
+             {:ok, http} <- Igniter.Code.Keyword.get_key(options, :http),
+             {:ok, ip} <- Igniter.Code.Keyword.get_key(http, :ip) do
+          [ip]
+        else
+          _ -> []
+        end
+      end)
+    end
+
+    defp to_loopback(zipper, endpoint) do
+      case zipper
+           |> endpoint_ips(endpoint)
+           |> Enum.find(&(Sourceror.to_string(Sourceror.Zipper.node(&1)) == @wildcard)) do
+        nil ->
+          zipper
+
+        ip ->
+          ip
+          |> Igniter.Code.Common.replace_code(@loopback)
+          |> Sourceror.Zipper.topmost()
+          |> to_loopback(endpoint)
+      end
     end
 
     defp dev_identity(igniter) do

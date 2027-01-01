@@ -236,6 +236,30 @@ defmodule AshAuthentication.Strategy.AgentSpacesTest do
                sign_in(LooseUser, sub: "u1", locale: "nl-BE")
     end
 
+    test "the sign-in's reads and writes keep the caller's shared context" do
+      context = %{shared: %{team: "a"}}
+
+      for sub <- ["u1", "u1", "u2"], email <- ["ada@example.com", "grace@example.com"] do
+        assert {:ok, %{portal_sub: ^sub, team: "a"}} =
+                 AgentSpaces.sign_in(TeamUser, identity(sub: sub, email: email), context: context)
+      end
+
+      assert {:error, _} = sign_in(TeamUser, sub: "u1")
+    end
+
+    test "an email the resource refuses for another reason than a conflict refuses the sign-in" do
+      long = String.duplicate("a", 40) <> "@example.com"
+      {:ok, _} = sign_in(LooseUser, sub: "u1", email: "ada@example.com")
+
+      assert {:error, %AuthenticationFailed{caused_by: %Ash.Error.Invalid{}}} =
+               sign_in(LooseUser, sub: "u1", email: long)
+
+      assert {:error, %AuthenticationFailed{caused_by: %Ash.Error.Invalid{}}} =
+               sign_in(LooseUser, sub: "u2", email: long)
+
+      assert [%{email: "ada@example.com"}] = users(LooseUser)
+    end
+
     test "a resource without the strategy is a mistake" do
       assert_raise ArgumentError, ~r/No agentspaces strategy/, fn ->
         sign_in(AshAuthentication.AgentSpaces.NoStrategyUser, sub: "u1")

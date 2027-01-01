@@ -37,6 +37,19 @@ defmodule AshAuthentication.AgentSpaces.LiveSessionTest do
     assert render(view) =~ ~s(<p id="user">u2</p>)
   end
 
+  test "the page load applies the live session's kinds to the plug's user" do
+    conn = build_conn() |> put_identity(sub: "u1", kind: :oauth, scope: ["mcp"])
+    assert_error_sent(403, fn -> get(conn, "/open") end)
+
+    conn = build_conn() |> put_identity(sub: "u1")
+    assert html_response(get(conn, "/open"), 200) =~ ~s(<p id="user">u1</p>)
+  end
+
+  test "the page load refuses the plug's anonymous visitor, unless the live session allows one" do
+    assert redirected_to(get(build_conn(), "/open"), 302) == "/_portal/start"
+    assert html_response(get(build_conn(), "/open/anonymous"), 200) =~ "anonymous"
+  end
+
   test "without a pipeline plug the page load signs in from its own header" do
     conn = build_conn() |> put_identity(sub: "u1")
     assert html_response(get(conn, "/bare"), 200) =~ ~s(<p id="user">u1</p>)
@@ -112,6 +125,21 @@ defmodule AshAuthentication.AgentSpaces.LiveSessionTest do
 
     assert_push_event(view, "agentspaces:expired", %{refresh: "/_portal/refresh"})
     assert_redirect(view, "/_portal/start?return_to=/bare/short%3Ftab%3D2", 1_000)
+  end
+
+  test "past exp the socket takes no more events, also before the page reloads" do
+    {:ok, view, _html} =
+      build_conn() |> put_identity(sub: "u1", exp: nil) |> live("/bare/long-grace")
+
+    assert render_click(view, "work") =~ ~s(<p id="work">1</p>)
+
+    {:ok, view, _html} =
+      build_conn()
+      |> put_identity(sub: "u1", exp: System.os_time(:second))
+      |> live("/bare/long-grace")
+
+    assert_push_event(view, "agentspaces:expired", _)
+    assert render_click(view, "work") =~ ~s(<p id="work">0</p>)
   end
 
   test "a LiveView outside the router reloads through the sign-in without a path" do

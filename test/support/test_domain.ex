@@ -7,6 +7,7 @@ defmodule AshAuthentication.AgentSpaces.TestDomain do
     resource AshAuthentication.AgentSpaces.ApprovedUser
     resource AshAuthentication.AgentSpaces.OpenUser
     resource AshAuthentication.AgentSpaces.LooseUser
+    resource AshAuthentication.AgentSpaces.TeamUser
     resource AshAuthentication.AgentSpaces.NoStrategyUser
   end
 end

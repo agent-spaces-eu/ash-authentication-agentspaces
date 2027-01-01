@@ -25,10 +25,14 @@ defmodule AshAuthentication.Strategy.AgentSpaces.SignIn do
     end
   end
 
+  # The caller's options (its shared context too: the only context `to_opts` passes on),
+  # with the flag that lets a policy pass the strategy's own reads and writes.
   defp action_opts(context) do
+    private = %{ash_authentication?: true}
+
     context
     |> Ash.Context.to_opts()
-    |> Keyword.put(:context, %{private: %{ash_authentication?: true}})
+    |> Keyword.update(:context, %{private: private}, &Map.put(&1, :private, private))
   end
 
   @doc """
@@ -127,24 +131,38 @@ defmodule AshAuthentication.Strategy.AgentSpaces.SignIn do
   end
 
   # An email that another user has already fails on its identity: sign in anyway, with the
-  # email this user had (logged, as it means two users share one address).
+  # email this user had (logged, as it means two users share one address). Any other
+  # failure refuses the sign-in.
   defp write(strategy, identity, changes, fun) do
     case fun.(changes) do
       {:ok, user} ->
         {:ok, user}
 
-      {:error, error} when is_map_key(changes, strategy.email_attribute) ->
-        Logger.warning(
-          "AshAuthentication.AgentSpaces: could not set the email of #{inspect(strategy.resource)} " <>
-            "for portal user #{inspect(identity.sub)}, keeping the old one: " <>
-            Exception.message(Ash.Error.to_error_class(error))
-        )
-
-        fun.(Map.delete(changes, strategy.email_attribute))
-
       {:error, error} ->
-        {:error, error}
+        error = Ash.Error.to_error_class(error)
+
+        if is_map_key(changes, strategy.email_attribute) and
+             email_taken?(error, strategy.email_attribute) do
+          Logger.warning(
+            "AshAuthentication.AgentSpaces: could not set the email of #{inspect(strategy.resource)} " <>
+              "for portal user #{inspect(identity.sub)}, keeping the old one: " <>
+              Exception.message(error)
+          )
+
+          fun.(Map.delete(changes, strategy.email_attribute))
+        else
+          {:error, error}
+        end
     end
+  end
+
+  # A unique index on the email (ash_postgres), or Ash's own check of an identity.
+  defp email_taken?(error, email_attribute) do
+    Enum.any?(error.errors, fn error ->
+      is_struct(error, Ash.Error.Changes.InvalidAttribute) and error.field == email_attribute and
+        (error.private_vars[:constraint_type] == :unique or
+           error.message == "has already been taken")
+    end)
   end
 
   defp create(strategy, attributes, opts) do

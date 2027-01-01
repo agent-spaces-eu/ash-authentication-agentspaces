@@ -11,6 +11,7 @@ defmodule AshAuthentication.AgentSpaces.DataCase do
         ApprovedUser,
         Identity,
         LooseUser,
+        TeamUser,
         OpenUser,
         TestRepo,
         TestUser,

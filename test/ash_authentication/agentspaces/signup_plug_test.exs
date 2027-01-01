@@ -207,6 +207,23 @@ defmodule AshAuthentication.AgentSpaces.SignupPlugTest do
     assert [%{portal_sub: "s1"}] = users()
   end
 
+  test "approve_signup/2 takes atom keys in the invite's and sign-up link's data too" do
+    assert {:ok, %Approval{status: :approved}} =
+             AgentSpaces.approve_signup(ApprovedUser, %{
+               sub: "s1",
+               invite: %{id: "i1", data: %{role: "viewer"}}
+             })
+
+    assert {:ok, %Approval{status: :approved}} =
+             AgentSpaces.approve_signup(ApprovedUser, %{
+               sub: "s2",
+               signup_link: %{"id" => "l1", "data" => %{role: "member"}}
+             })
+
+    assert [{"s1", "viewer"}, {"s2", "member"}] =
+             users() |> Enum.map(&{&1.portal_sub, &1.role}) |> Enum.sort()
+  end
+
   test "is idempotent on sub, and a repeat updates the record" do
     body = %{v: 1, sub: "s1", email: "ada@example.com", via: "agentspaces"}
     assert json_response(signup(body), 200) == %{"approved" => true}

@@ -27,6 +27,9 @@ defmodule Mix.Tasks.AshAuthenticationAgentspaces.InstallTest do
     |> Igniter.compose_task(@task, argv)
   end
 
+  defp set_content(igniter, path, content),
+    do: Igniter.update_file(igniter, path, &Rewrite.Source.update(&1, :content, content))
+
   defp content(igniter, path) do
     igniter.rewrite |> Rewrite.source!(path) |> Rewrite.Source.get(:content)
   end
@@ -174,6 +177,78 @@ defmodule Mix.Tasks.AshAuthenticationAgentspaces.InstallTest do
     refute Rewrite.has_source?(igniter.rewrite, "lib/shop/accounts/user.ex")
   end
 
+  test "makes the user resource in the domain it is given" do
+    igniter =
+      install(phoenix_ash_project(), ["--accounts", "Shop.Identity", "--user", "Shop.People.User"])
+
+    assert content(igniter, "lib/shop/people/user.ex") =~ "domain: Shop.Identity"
+    assert content(igniter, "lib/shop/identity.ex") =~ "resource Shop.People.User"
+  end
+
+  test "finds the endpoint's listener and the last import, whatever else the files hold" do
+    igniter =
+      phoenix_ash_project()
+      |> set_content("config/runtime.exs", """
+      import Config
+
+      config :shop, :metrics, ip: {127, 0, 0, 1}
+
+      if config_env() == :prod do
+        config :shop, ShopWeb.Endpoint,
+          http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}, port: 4000]
+      end
+      """)
+      |> set_content("assets/js/app.js", """
+      import {Socket} from "phoenix"
+      import {portalFetch} from "ash_authentication_agentspaces"
+      import {
+        LiveSocket
+      } from "phoenix_live_view"
+
+      let liveSocket = new LiveSocket("/live", Socket, {})
+      liveSocket.connect()
+      """)
+      |> apply_igniter!()
+      |> include_all()
+      |> install()
+
+    runtime = content(igniter, "config/runtime.exs")
+    assert runtime =~ "config :shop, :metrics, ip: {127, 0, 0, 1}"
+    assert runtime =~ ~r/ShopWeb.Endpoint,\s+http: \[ip: \{127, 0, 0, 1\}, port: 4000\]/s
+    refute runtime =~ "{0, 0, 0, 0, 0, 0, 0, 0}"
+
+    assert content(igniter, "assets/js/app.js") =~
+             ~s(import {\n  LiveSocket\n} from "phoenix_live_view"\nimport {reconnectOnExpiry} from "ash_authentication_agentspaces"\n)
+
+    assert content(igniter, "assets/js/app.js") =~
+             ~r/liveSocket.connect\(\)\n\n.*\nreconnectOnExpiry\(liveSocket\)\n/
+
+    refute Enum.any?(igniter.notices, &(&1 =~ "AshAuthentication.AgentSpaces"))
+  end
+
+  test "leaves a notice when only another listener is on loopback, or an import never ends" do
+    igniter =
+      phoenix_ash_project()
+      |> set_content("config/runtime.exs", """
+      import Config
+
+      config :shop, :metrics, ip: {127, 0, 0, 1}
+      config :shop, ShopWeb.Endpoint, http: [ip: {10, 0, 0, 1}]
+      """)
+      |> set_content("assets/js/app.js", """
+      import {
+        LiveSocket
+      liveSocket.connect()
+      """)
+      |> apply_igniter!()
+      |> include_all()
+      |> install()
+
+    assert_has_notice(igniter, &(&1 =~ "listen on 127.0.0.1 only in\nproduction"))
+    assert_has_notice(igniter, &(&1 =~ "add to assets/js/app.js, after liveSocket.connect()"))
+    assert content(igniter, "config/runtime.exs") =~ "ip: {10, 0, 0, 1}"
+  end
+
   test "says what to add by hand where a file is shaped otherwise" do
     igniter =
       phoenix_ash_project()
@@ -194,6 +269,62 @@ defmodule Mix.Tasks.AshAuthenticationAgentspaces.InstallTest do
     assert_has_notice(igniter, &(&1 =~ "listen on 127.0.0.1 only in\nproduction"))
     assert_has_notice(igniter, &(&1 =~ "tests sign in with"))
     assert content(igniter, "assets/js/app.js") == "// no LiveView here\n"
+  end
+
+  test "says what to add by hand to a router, endpoint and web module shaped otherwise" do
+    igniter =
+      phoenix_ash_project()
+      |> set_content("lib/shop_web/router.ex", """
+      defmodule ShopWeb.Router do
+        use Phoenix.Router
+      end
+      """)
+      |> set_content("lib/shop_web.ex", """
+      defmodule ShopWeb do
+        def router do
+          quote do
+            use Phoenix.Router
+          end
+        end
+      end
+      """)
+      |> Igniter.update_file("lib/shop_web/endpoint.ex", fn source ->
+        Rewrite.Source.update(
+          source,
+          :content,
+          source
+          |> Rewrite.Source.get(:content)
+          |> String.replace(
+            "websocket: [connect_info: [session: @session_options]]",
+            "websocket: [connect_info: []]"
+          )
+        )
+      end)
+      |> apply_igniter!()
+      |> include_all()
+      |> install()
+
+    assert_has_notice(igniter, &(&1 =~ "has no :browser pipeline"))
+
+    assert content(igniter, "lib/shop_web/router.ex") =~
+             "forward AshAuthentication.AgentSpaces.SignupPlug.path()"
+
+    assert Enum.any?(igniter.warnings, &(&1 =~ "to your LiveViews"))
+
+    assert content(igniter, "lib/shop_web/endpoint.ex") =~
+             "websocket: [connect_info: [:x_headers]]"
+  end
+
+  test "without an endpoint it says what the endpoint needs, and leaves runtime.exs alone" do
+    igniter =
+      phoenix_ash_project()
+      |> Igniter.rm("lib/shop_web/endpoint.ex")
+      |> apply_igniter!()
+      |> include_all()
+      |> install()
+
+    assert_has_notice(igniter, &(&1 =~ "no endpoint found"))
+    assert content(igniter, "config/runtime.exs") =~ "ip: {0, 0, 0, 0, 0, 0, 0, 0}"
   end
 
   test "without Phoenix it makes the resource and says to add the plug" do

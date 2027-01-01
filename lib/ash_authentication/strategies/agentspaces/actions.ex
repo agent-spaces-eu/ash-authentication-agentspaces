@@ -79,13 +79,20 @@ defmodule AshAuthentication.Strategy.AgentSpaces.Actions do
     end
   end
 
+  # The invite's or sign-up link's data, its keys strings whether the body had atom or
+  # string keys (the JSON body has strings, a direct call may have atoms).
   defp signup_data(params) do
-    case params do
-      %{"invite" => %{"data" => %{} = data}} -> data
-      %{"signup_link" => %{"data" => %{} = data}} -> data
-      _ -> nil
-    end
+    Enum.find_value(["invite", "signup_link"], fn key ->
+      with %{} = wrapper <- params[key],
+           %{} = data <- Map.get(wrapper, "data", Map.get(wrapper, :data)) do
+        string_keys(data)
+      else
+        _ -> nil
+      end
+    end)
   end
+
+  defp string_keys(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
 
   defp maybe_record(%{register: false}, _approval, _params, _data, _options), do: :ok
 

@@ -117,12 +117,50 @@ defmodule AshAuthentication.AgentSpaces.ReleaseScriptTest do
     assert publishes(ctx) == []
   end
 
-  test "a version on hex.pm: nothing to release", ctx do
-    File.write!(Path.join(ctx.hex, "0.1.0"), "{}")
+  defp on_hex(ctx, version, docs?),
+    do: File.write!(Path.join(ctx.hex, version), ~s({"version":"#{version}","has_docs":#{docs?}}))
+
+  test "a version on hex.pm with its docs: nothing to release", ctx do
+    on_hex(ctx, "0.1.0", true)
     assert {out, 0} = release(ctx, "0.1.0")
     assert out =~ "Nothing to release: ash_authentication_agentspaces 0.1.0 is on hex.pm."
     assert tags(ctx) == []
     assert publishes(ctx) == []
+  end
+
+  test "a version on hex.pm without its docs: the tagged source publishes only the docs", ctx do
+    assert {_, 0} = release(ctx, "0.1.0")
+    on_hex(ctx, "0.1.0", false)
+
+    assert {out, 0} = release(ctx, "0.1.0")
+    assert out =~ "ash_authentication_agentspaces 0.1.0 is on hex.pm without its docs"
+    assert List.last(publishes(ctx)) == "hex.publish docs --yes version=0.1.0 tags=1"
+    assert Enum.count(publishes(ctx), &String.starts_with?(&1, "hex.publish --yes")) == 1
+  end
+
+  test "docs missing on hex.pm, but this is not the tagged source: nothing published", ctx do
+    assert {_, 0} = release(ctx, "0.1.0")
+    on_hex(ctx, "0.1.0", false)
+    change(ctx, "Changed.\n")
+    before = publishes(ctx)
+
+    assert {out, status} = release(ctx, "0.1.0")
+    assert status != 0
+    assert out =~ "v0.1.0 is on GitHub with other content: not publishing its docs"
+
+    assert Enum.drop(publishes(ctx), length(before)) == [
+             "hex.publish --dry-run --yes version=0.1.0 tags=1"
+           ]
+  end
+
+  test "docs missing on hex.pm and no tag: nothing published", ctx do
+    on_hex(ctx, "0.1.0", false)
+
+    assert {out, status} = release(ctx, "0.1.0")
+    assert status != 0
+    assert out =~ "v0.1.0 is not on GitHub: not publishing its docs"
+    assert tags(ctx) == []
+    refute Enum.any?(publishes(ctx), &(&1 =~ ~r/hex.publish (docs )?--yes/))
   end
 
   test "hex.pm unreachable: stops before anything is tagged", ctx do

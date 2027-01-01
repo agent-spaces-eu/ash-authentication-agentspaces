@@ -25,7 +25,9 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     ```
 
     The dead (HTTP) render takes the user `AshAuthentication.AgentSpaces.Plug` set in the
-    pipeline, or signs in from the request's header when the pipeline has no plug. The
+    pipeline when its identity is of a kind this live session takes, and otherwise signs in
+    from the request's header under this live session's own options (no plug, an
+    anonymous visitor of the pipeline, a kind only the pipeline takes). The
     connected mount always signs in from the socket's `x_headers`, and sets
     `@current_user` (after the resource's subject name) and `@agentspaces_identity`.
 
@@ -34,7 +36,8 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     `reconnectOnExpiry` refreshes the session (`POST /_portal/refresh`) and reconnects the
     socket through the edge, which passes a fresh identity or none. A page without that
     script is reloaded through the portal's sign-in (`/_portal/start`, a silent refresh)
-    `:grace` milliseconds later.
+    `:grace` milliseconds later. From `exp` on, the socket takes no more of the page's
+    events.
 
     Without a header the browser goes to the portal's sign-in, unless `allow_anonymous?`;
     a kind the live session doesn't take, or a user without access, raises
@@ -93,16 +96,25 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       }
     end
 
-    # The page load: the plug's user, when the pipeline had the plug.
+    # The page load: the plug's user, when the pipeline had the plug and its identity is
+    # one this live session takes. Anything else (no plug, an anonymous visitor, a kind the
+    # pipeline takes and this live session doesn't) signs in from the request's header
+    # again, under this live session's own checks.
     defp dead(socket, config) do
       socket =
         socket
         |> Component.assign_new(config.assign, fn -> @unset end)
         |> Component.assign_new(:agentspaces_identity, fn -> nil end)
 
-      if socket.assigns[config.assign] == @unset,
-        do: authenticate(socket, identity(socket), config),
-        else: {:cont, socket}
+      if plug_user?(socket.assigns, config),
+        do: {:cont, socket},
+        else: authenticate(socket, identity(socket), config)
+    end
+
+    defp plug_user?(assigns, config) do
+      match?(%Identity{}, assigns.agentspaces_identity) and
+        assigns.agentspaces_identity.kind in config.kinds and
+        assigns[config.assign] not in [nil, @unset]
     end
 
     defp identity(socket) do
@@ -195,9 +207,17 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       end)
     end
 
+    # Past exp the identity is spent: the page's own events stop here, whether or not its
+    # script reconnects, until the reload `grace` later.
     defp handle_info({__MODULE__, :expired}, socket, grace) do
       Process.send_after(self(), {__MODULE__, :reload}, grace)
-      {:halt, LiveView.push_event(socket, "agentspaces:expired", %{refresh: Paths.refresh()})}
+
+      {:halt,
+       socket
+       |> LiveView.attach_hook(__MODULE__, :handle_event, fn _event, _params, socket ->
+         {:halt, socket}
+       end)
+       |> LiveView.push_event("agentspaces:expired", %{refresh: Paths.refresh()})}
     end
 
     defp handle_info({__MODULE__, :reload}, socket, _grace) do
