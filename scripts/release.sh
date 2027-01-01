@@ -44,17 +44,24 @@ if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; th
 fi
 
 # Whether hex.pm has the release: 0 yes with its docs, 3 yes without them, 1 no, 2 could
-# not tell (stops the release). With Erlang's own client: CI's image has no curl. A file://
+# not tell (stops the release), also for a page that is not a JSON object. With Erlang's own client: CI's image has no curl. A file://
 # URL is a directory of the release pages (the tests).
 on_hex() {
   elixir -e '
     [url] = System.argv()
-    docs = fn body -> System.halt(if JSON.decode!(body)["has_docs"] == true, do: 0, else: 3) end
+    docs = fn body ->
+      case JSON.decode(body) do
+        {:ok, %{"has_docs" => true}} -> System.halt(0)
+        {:ok, %{}} -> System.halt(3)
+        other -> IO.puts(:stderr, "hex.pm: #{inspect(other)}"); System.halt(2)
+      end
+    end
     case url do
       "file://" <> path ->
         case File.read(path) do
           {:ok, body} -> docs.(body)
           {:error, :enoent} -> System.halt(1)
+          other -> IO.puts(:stderr, "hex.pm: #{inspect(other)}"); System.halt(2)
         end
       _ -> :ok
     end

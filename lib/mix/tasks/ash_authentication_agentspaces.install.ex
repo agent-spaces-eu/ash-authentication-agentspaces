@@ -24,8 +24,10 @@ if Code.ensure_loaded?(Igniter) do
         development stand-in for the edge (`AshAuthentication.AgentSpaces.DevEdge`) with
         its identity in `config/dev.exs`;
       * every LiveView (the web module's `live_view`) signs in with
-        `AshAuthentication.AgentSpaces.LiveSession`, and `assets/js/app.js` reconnects
-        the socket when the identity expires;
+        `AshAuthentication.AgentSpaces.LiveSession`, every LiveComponent (the web module's
+        `live_component`) stops its own events when the identity expires
+        (`AshAuthentication.AgentSpaces.LiveComponent`), and `assets/js/app.js` reconnects
+        the socket then;
       * `config/runtime.exs` listens on `127.0.0.1` only, and the application warns at
         boot when it doesn't (`AshAuthentication.AgentSpaces.LoopbackCheck`);
       * `ConnCase` signs its requests in as a test user
@@ -43,6 +45,7 @@ if Code.ensure_loaded?(Igniter) do
     use Igniter.Mix.Task
 
     @live_session AshAuthentication.AgentSpaces.LiveSession
+    @live_component AshAuthentication.AgentSpaces.LiveComponent
     @plug AshAuthentication.AgentSpaces.Plug
 
     @impl Igniter.Mix.Task
@@ -217,6 +220,7 @@ if Code.ensure_loaded?(Igniter) do
           |> router(router, user)
           |> endpoint(endpoint)
           |> live_views(web, user)
+          |> live_components(web)
           |> app_js()
           |> loopback_check(endpoint)
           |> runtime_loopback(endpoint)
@@ -384,6 +388,34 @@ if Code.ensure_loaded?(Igniter) do
       end)
     end
 
+    # A stateful component's own events bypass the LiveView's hooks: every component stops
+    # them at expiry itself, from the web module's `live_component`.
+    defp live_components(igniter, web) do
+      code = "use #{inspect(@live_component)}"
+
+      Igniter.Project.Module.find_and_update_module!(igniter, web, fn zipper ->
+        if contains?(zipper, @live_component) do
+          {:ok, zipper}
+        else
+          with {:ok, live_component} <-
+                 Igniter.Code.Function.move_to_def(zipper, :live_component, 0),
+               {:ok, use} <-
+                 Igniter.Code.Function.move_to_function_call(
+                   live_component,
+                   :use,
+                   [1, 2],
+                   &Igniter.Code.Function.argument_equals?(&1, 0, Phoenix.LiveComponent)
+                 ) do
+            {:ok, Igniter.Code.Common.add_code(use, code, placement: :after)}
+          else
+            _ ->
+              {:warning,
+               "AshAuthentication.AgentSpaces: add `#{code}` to your LiveComponents (or the web module's live_component) by hand."}
+          end
+        end
+      end)
+    end
+
     defp app_js(igniter) do
       edit(
         igniter,
@@ -418,10 +450,16 @@ if Code.ensure_loaded?(Igniter) do
     end
 
     # After the last import declaration, also one over several lines; an import whose end
-    # can't be found leaves the file to the notice.
+    # can't be found leaves the file to the notice. An app.js that imports reconnectOnExpiry
+    # already keeps its import: a second binding of it would not build.
     defp add_import(content) do
-      lines = String.split(content, "\n")
+      if content =~
+           ~r/^import\s*\{[^}]*\breconnectOnExpiry\b[^}]*\}\s*from\s*["']ash_authentication_agentspaces["']/m,
+         do: {:ok, content},
+         else: insert_import(String.split(content, "\n"))
+    end
 
+    defp insert_import(lines) do
       with [_ | _] = starts <- import_starts(lines),
            {:ok, last} <- import_end(lines, List.last(starts)) do
         {:ok,

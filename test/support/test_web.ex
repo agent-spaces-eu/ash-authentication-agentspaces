@@ -1,3 +1,23 @@
+defmodule AshAuthentication.AgentSpaces.TestWeb.Counter do
+  @moduledoc false
+  # A stateful component with its own events (phx-target={@myself}).
+  use Phoenix.LiveComponent
+  use AshAuthentication.AgentSpaces.LiveComponent
+
+  @impl true
+  def mount(socket), do: {:ok, assign(socket, :count, 0)}
+
+  @impl true
+  def handle_event("count", _params, socket), do: {:noreply, update(socket, :count, &(&1 + 1))}
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <p id={@id} phx-click="count" phx-target={@myself}>{@count}</p>
+    """
+  end
+end
+
 defmodule AshAuthentication.AgentSpaces.TestWeb.Whoami do
   @moduledoc false
   use Phoenix.LiveView
@@ -13,6 +33,7 @@ defmodule AshAuthentication.AgentSpaces.TestWeb.Whoami do
   def render(assigns) do
     ~H"""
     <p id="work">{@work}</p>
+    <.live_component module={AshAuthentication.AgentSpaces.TestWeb.Counter} id="count" />
     <p id="user">{if @current_user, do: @current_user.portal_sub, else: "anonymous"}</p>
     <p id="kind">{if @agentspaces_identity, do: @agentspaces_identity.kind}</p>
     """

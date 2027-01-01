@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3
+
+- `AshAuthentication.AgentSpaces.LiveComponent`: from the identity's `exp` on, a stateful
+  component's own events (`phx-target={@myself}`) stop too, like the LiveView's. The
+  installer adds it to the web module's `live_component`.
+- The installer adds only the `reconnectOnExpiry(liveSocket)` call when `app.js` imports
+  `reconnectOnExpiry` already, instead of a second import of it.
+
 ## 0.1.2
 
 - `LiveSession`: the page load applies the live session's own `kinds` and

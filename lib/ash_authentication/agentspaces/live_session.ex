@@ -37,7 +37,9 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     socket through the edge, which passes a fresh identity or none. A page without that
     script is reloaded through the portal's sign-in (`/_portal/start`, a silent refresh)
     `:grace` milliseconds later. From `exp` on, the socket takes no more of the page's
-    events.
+    events; a stateful component's own events (`phx-target={@myself}`) stop too when its
+    module uses `AshAuthentication.AgentSpaces.LiveComponent` (the installer adds it to the
+    web module's `live_component`).
 
     Without a header the browser goes to the portal's sign-in, unless `allow_anonymous?`;
     a kind the live session doesn't take, or a user without access, raises
@@ -207,10 +209,17 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       end)
     end
 
-    # Past exp the identity is spent: the page's own events stop here, whether or not its
+    @doc false
+    # Whether this LiveView process's identity has expired: its components
+    # (`AshAuthentication.AgentSpaces.LiveComponent`) run in it and ask.
+    def expired?, do: Process.get({__MODULE__, :expired}, false)
+
+    # Past exp the identity is spent: the page's own events stop here, and those of its
+    # components that use AshAuthentication.AgentSpaces.LiveComponent, whether or not its
     # script reconnects, until the reload `grace` later.
     defp handle_info({__MODULE__, :expired}, socket, grace) do
       Process.send_after(self(), {__MODULE__, :reload}, grace)
+      Process.put({__MODULE__, :expired}, true)
 
       {:halt,
        socket

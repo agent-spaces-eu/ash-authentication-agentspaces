@@ -39,7 +39,7 @@ Each step only when it isn't there yet, so running it twice changes nothing.
 | `priv/repo/migrations` | the migration (`ash.codegen add_agentspaces_auth`) |
 | the router | `plug AshAuthentication.AgentSpaces.Plug, resource: User` in `:browser`, and `forward` of the sign-up approval call to `AshAuthentication.AgentSpaces.SignupPlug` |
 | the endpoint | `:x_headers` in the LiveView socket's `connect_info`, and `plug AshAuthentication.AgentSpaces.DevEdge` among the code-reloading plugs |
-| the web module | `on_mount {AshAuthentication.AgentSpaces.LiveSession, resource: User}` in `live_view`: every LiveView signs in from its own socket |
+| the web module | `on_mount {AshAuthentication.AgentSpaces.LiveSession, resource: User}` in `live_view`: every LiveView signs in from its own socket; `use AshAuthentication.AgentSpaces.LiveComponent` in `live_component`: a component's own events stop when the identity expires |
 | `assets/js/app.js` | `reconnectOnExpiry(liveSocket)`, from the package's browser module |
 | `config/dev.exs` | the identity the development stand-in passes on |
 | `config/runtime.exs` | production listens on `127.0.0.1` |

@@ -88,11 +88,16 @@ defmodule Mix.Tasks.AshAuthenticationAgentspaces.InstallTest do
                ~s(config :ash_authentication_agentspaces, AshAuthentication.AgentSpaces.DevEdge,\n  identity: [sub: "dev-user", email: "dev@example.com", name: "Dev shop"])
     end
 
-    test "every LiveView signs in from its socket, and the browser reconnects at expiry", %{
-      igniter: igniter
-    } do
+    test "every LiveView signs in from its socket, its components stop at expiry, and the browser reconnects",
+         %{
+           igniter: igniter
+         } do
       assert content(igniter, "lib/shop_web.ex") =~
                ~r/def live_view do\s+quote do\s+use[ (]Phoenix.LiveView\)?\s+on_mount[ (]\{AshAuthentication.AgentSpaces.LiveSession, resource: Shop.Accounts.User\}/
+
+      # A stateful component's own events stop at expiry too.
+      assert content(igniter, "lib/shop_web.ex") =~
+               ~r/def live_component do\s+quote do\s+use[ (]Phoenix.LiveComponent\)?\s+use[ (]AshAuthentication.AgentSpaces.LiveComponent\)?\n/
 
       js = content(igniter, "assets/js/app.js")
       assert js =~ ~s(import {reconnectOnExpiry} from "ash_authentication_agentspaces"\n)
@@ -226,6 +231,31 @@ defmodule Mix.Tasks.AshAuthenticationAgentspaces.InstallTest do
     refute Enum.any?(igniter.notices, &(&1 =~ "AshAuthentication.AgentSpaces"))
   end
 
+  test "an app.js that imports reconnectOnExpiry already gets only the call" do
+    igniter =
+      phoenix_ash_project()
+      |> set_content("assets/js/app.js", """
+      import {Socket} from "phoenix"
+      import {LiveSocket} from "phoenix_live_view"
+      import {portalFetch, reconnectOnExpiry} from "ash_authentication_agentspaces"
+
+      let liveSocket = new LiveSocket("/live", Socket, {})
+      liveSocket.connect()
+      """)
+      |> apply_igniter!()
+      |> include_all()
+      |> install()
+
+    js = content(igniter, "assets/js/app.js")
+
+    assert js =~
+             ~s(import {portalFetch, reconnectOnExpiry} from "ash_authentication_agentspaces"\n)
+
+    assert length(String.split(js, ~r/\breconnectOnExpiry\b/)) == 3
+    assert js =~ ~r/liveSocket.connect\(\)\n\n.*\nreconnectOnExpiry\(liveSocket\)\n/
+    refute Enum.any?(igniter.notices, &(&1 =~ "add to assets/js/app.js"))
+  end
+
   test "leaves a notice when only another listener is on loopback, or an import never ends" do
     igniter =
       phoenix_ash_project()
@@ -310,6 +340,7 @@ defmodule Mix.Tasks.AshAuthenticationAgentspaces.InstallTest do
              "forward AshAuthentication.AgentSpaces.SignupPlug.path()"
 
     assert Enum.any?(igniter.warnings, &(&1 =~ "to your LiveViews"))
+    assert Enum.any?(igniter.warnings, &(&1 =~ "to your LiveComponents"))
 
     assert content(igniter, "lib/shop_web/endpoint.ex") =~
              "websocket: [connect_info: [:x_headers]]"

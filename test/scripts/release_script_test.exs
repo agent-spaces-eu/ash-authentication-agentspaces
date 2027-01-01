@@ -171,6 +171,16 @@ defmodule AshAuthentication.AgentSpaces.ReleaseScriptTest do
     assert publishes(ctx) == []
   end
 
+  test "a release page hex.pm answers that is not JSON: stops before anything is tagged", ctx do
+    File.write!(Path.join(ctx.hex, "0.1.0"), "<html>Service Unavailable</html>")
+
+    assert {out, status} = release(ctx, "0.1.0")
+    assert status != 0
+    assert out =~ "Could not ask hex.pm whether 0.1.0 is released"
+    assert tags(ctx) == []
+    assert publishes(ctx) == []
+  end
+
   for bad <- ["0.3", "v0.3.2", "0.3.2-rc.1", "0.03.2"] do
     test "a version that is not X.Y.Z (#{bad}) stops before anything is tagged", ctx do
       assert {out, status} = release(ctx, unquote(bad))

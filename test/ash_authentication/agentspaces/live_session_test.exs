@@ -142,6 +142,23 @@ defmodule AshAuthentication.AgentSpaces.LiveSessionTest do
     assert render_click(view, "work") =~ ~s(<p id="work">0</p>)
   end
 
+  test "past exp its components take no more events either" do
+    {:ok, view, _html} =
+      build_conn() |> put_identity(sub: "u1", exp: nil) |> live("/bare/long-grace")
+
+    view |> element("#count") |> render_click()
+    assert view |> element("#count") |> render() =~ ">1</p>"
+
+    {:ok, view, _html} =
+      build_conn()
+      |> put_identity(sub: "u1", exp: System.os_time(:second))
+      |> live("/bare/long-grace")
+
+    assert_push_event(view, "agentspaces:expired", _)
+    view |> element("#count") |> render_click()
+    assert view |> element("#count") |> render() =~ ">0</p>"
+  end
+
   test "a LiveView outside the router reloads through the sign-in without a path" do
     conn = build_conn() |> put_identity(sub: "u1", exp: System.os_time(:second))
     {:ok, view, html} = live_isolated(conn, AshAuthentication.AgentSpaces.TestWeb.Isolated)

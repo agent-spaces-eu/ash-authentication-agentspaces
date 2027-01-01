@@ -123,6 +123,20 @@ import {reconnectOnExpiry, portalFetch} from "ash_authentication_agentspaces"
 reconnectOnExpiry(liveSocket)
 ```
 
+From the expiry on, the socket takes none of the page's events. A stateful component's own
+events (`phx-target={@myself}`) go past the LiveView's hooks: they stop too in a component
+that uses `AshAuthentication.AgentSpaces.LiveComponent`, as the installer sets up in the web
+module's `live_component`:
+
+```elixir
+def live_component do
+  quote do
+    use Phoenix.LiveComponent
+    use AshAuthentication.AgentSpaces.LiveComponent
+  end
+end
+```
+
 `portalFetch` is `fetch` for the app's own API: on a `401` it refreshes the portal
 session and retries once.
 
